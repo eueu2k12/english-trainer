@@ -47,6 +47,18 @@ textarea{min-height:110px}
 .txt{background:var(--bg);border-left:4px solid var(--pr);padding:10px 12px;border-radius:8px;font-size:16px;line-height:1.5;margin-bottom:12px}
 .chk{display:flex;align-items:center;gap:12px;min-height:48px;border-bottom:1px solid var(--bd)}.chk input{width:26px;height:26px;min-height:0;margin:0;flex:none}.chk span:first-of-type{flex:1}
 @media (max-width:420px){.grid{gap:8px}body{font-size:17px}}
+/* Fortschritts-Diagramm – Gestaltung (Version 1.0) */
+.fd-top{display:flex;justify-content:space-between;align-items:center;font-size:28px;font-weight:700}
+.fd-rf{width:48px;height:48px;padding:0;border-radius:50%;margin:0;color:var(--pr);display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--bd);cursor:pointer}
+.fd-rf svg{transition:transform .9s}.fd-rf.spin svg{transform:rotate(360deg)}
+.fd button:disabled{opacity:.45}
+.fd-row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd)}
+.fd-hint{margin:4px 0;font-size:14px;color:var(--mu)}
+.fd-aw{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.fd-aw span{flex:1 1 90px;text-align:center;border:1px solid var(--bd);border-radius:12px;padding:8px 4px;font-size:13px;color:var(--mu);background:var(--bg)}
+.fd-aw span.got{border-color:var(--ok);color:var(--tx);background:var(--card);font-weight:600}
+.fd-aw i{display:block;font-style:normal;font-size:26px}
+.fd-aw small{display:block;font-weight:400;color:var(--mu)}
 </style>
 </head>
 <body>
@@ -54,6 +66,93 @@ textarea{min-height:110px}
 <nav id="nav"></nav>
 <div id="app"></div>
 </main>
+<script>
+/* ===========================================================================
+   Fortschritts-Diagramm (Modul, Version 1.0)
+   Punkte-Diagramm je Kalendermonat mit Aktualisieren-Symbol (Linie fährt vom
+   Nullpunkt los), Vormonat, bestem Monat und Auszeichnungen.
+
+   Voraussetzungen der App (im Grundgerüst schon vorhanden):
+     - globaler Spielstand  S  mit  S.pts  (Gesamtpunkte)
+     - Funktion  save()  (Spielstand speichern)  und  render()  (Seite neu zeichnen)
+     - CSS-Variablen  --pr --bd --mu --tx --card --bg --ok
+
+   Einbau in 4 Schritten: siehe ANLEITUNG.md
+   =========================================================================== */
+const FD = (() => {
+  const cfg = {
+    /* Auszeichnungen: [Punkte, Titel, Symbol] – für jede App anpassbar */
+    awards: [[100, "Anfänger", "🌱"], [500, "Entdecker", "🧭"], [1000, "Profi", "⭐"], [5000, "Meister", "🌟"], [10000, "Experte", "🏆"]],
+    points: () => S.pts,                                  // Gesamtpunkte
+    history: () => (S.ph = S.ph || {}),                   // { "JJJJ-MM-TT": Punkte an diesem Tag }
+    rerender: () => render(),
+    save: () => save(),
+    label: "Punkte"
+  };
+  let off = 0;                                            // 0 = aktueller Monat, -1 = Vormonat, ...
+  const pad = x => String(x).padStart(2, "0");
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const dkey = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  const mkey = (y, m) => y + "-" + pad(m + 1);
+  const mname = (y, m) => new Date(y, m, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  function monthSums() { const o = {}; Object.entries(cfg.history()).forEach(([d, p]) => { const k = d.slice(0, 7); o[k] = (o[k] || 0) + p; }); return o; }
+
+  /* Punkte verbuchen: dort aufrufen, wo S.pts erhöht wird */
+  function record(n) { const h = cfg.history(), d = dkey(new Date()); h[d] = (h[d] || 0) + n; }
+
+  function refreshButton() {
+    return `<button class="fd-rf" onclick="FD.draw(this)" aria-label="Diagramm aktualisieren" title="Diagramm aktualisieren"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.6L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.6L20 15.5"/><path d="M20 20v-4.5h-4.5"/></svg></button>`;
+  }
+
+  /* Diagramm, Vormonat, bester Monat, Auszeichnungen (ohne Punkte-Zeile) */
+  function html() {
+    const now = new Date(), o = Math.min(0, off), dt = new Date(now.getFullYear(), now.getMonth() + o, 1), y = dt.getFullYear(), m = dt.getMonth();
+    const ms = monthSums(), key = mkey(y, m), dim = new Date(y, m + 1, 0).getDate(), cur = o == 0, hist = cfg.history(), pts = cfg.points();
+    const pm = new Date(y, m - 1, 1), pk = mkey(pm.getFullYear(), pm.getMonth());
+    const days = []; let last = cur ? now.getDate() : 0;
+    for (let d = 1; d <= dim; d++) { const p = hist[key + "-" + pad(d)] || 0; days.push(p); if (!cur && p) last = d; }
+    if (!last) last = 1;
+    const cum = [0]; for (let d = 1; d <= last; d++) cum.push(cum[d - 1] + days[d - 1]);
+    const total = ms[key] || 0, top = Math.max(100, Math.ceil(Math.max(...cum) / 100) * 100);
+    const L = 36, R = 330, T = 12, B = 168, X = d => L + d / dim * (R - L), Yv = v => B - v / top * (B - T);
+    const line = cum.map((v, d) => (d ? "L" : "M") + X(d).toFixed(1) + " " + Yv(v).toFixed(1)).join("");
+    const grid = [0, .5, 1].map(f => `<line x1="${L}" x2="${R}" y1="${Yv(top * f)}" y2="${Yv(top * f)}" stroke="var(--bd)"/><text x="${L - 4}" y="${Yv(top * f) + 4}" text-anchor="end" font-size="10" fill="var(--mu)">${Math.round(top * f)}</text>`).join("");
+    const xl = [1, Math.round(dim / 3), Math.round(dim * 2 / 3), dim].map(d => `<text x="${X(d)}" y="184" text-anchor="middle" font-size="10" fill="var(--mu)">${d}</text>`).join("");
+    const ex = X(last), ey = Yv(cum[last]);
+    const best = Object.entries(ms).sort((a, b) => b[1] - a[1])[0], bn = best ? mname(+best[0].slice(0, 4), +best[0].slice(5) - 1) + " – " + best[1] + " " + cfg.label : "noch kein Monat";
+    const title = cfg.awards.filter(a => pts >= a[0]).pop();
+    const hasPrev = Object.keys(ms).some(k => k < key);
+    return `<div class="fd" style="margin-top:12px"><div class="fd-row" style="border:0"><b>${esc(mname(y, m))}</b><span>${total} ${cfg.label}</span></div>
+  <svg viewBox="0 0 340 190" style="width:100%;display:block">${grid}${xl}<line x1="${L}" x2="${L}" y1="${T}" y2="${B}" stroke="var(--bd)"/>
+  <path id="fd-line" d="${line}" pathLength="1" fill="none" stroke="var(--pr)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1" stroke-dashoffset="1"/>
+  <g id="fd-end" opacity="0"><circle cx="${ex}" cy="${ey}" r="5" fill="var(--pr)"/><text x="${Math.min(ex, R - 18)}" y="${Math.max(ey - 10, 10)}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--tx)">${cum[last]}</text></g></svg>
+  <p class="fd-hint">Tippe auf ⟳ – dann fährt die Linie los. Tage im Monat: 1–${dim}.</p>
+  <button onclick="FD.go(${o - 1})" ${hasPrev ? "" : "disabled"}>◀ Vormonat${hasPrev ? " · " + (ms[pk] || 0) + " P." : ""}</button>${cur ? "" : `<button onclick="FD.go(${o + 1})">Weiter ▶</button>`}
+  <div class="fd-row"><span>🏅 Bester Monat</span><b>${esc(bn)}</b></div>
+  <div style="margin-top:8px"><b>Auszeichnungen</b>${title ? ` <span style="color:var(--ok)">· Dein Titel: ${title[2]} ${esc(title[1])}</span>` : ` <span style="color:var(--mu)">· noch ohne Titel</span>`}<div class="fd-aw">${cfg.awards.map(a => `<span class="${pts >= a[0] ? "got" : ""}"><i>${pts >= a[0] ? a[2] : "🔒"}</i>${esc(a[1])}<small>${a[0]}</small></span>`).join("")}</div></div></div>`;
+  }
+
+  /* Komplette Karte: Punkte-Zeile mit ⟳ rechts daneben + Diagramm */
+  function card() {
+    return `<div class="card"><div class="fd-top"><span>${cfg.points()} ${cfg.label}</span>${refreshButton()}</div>${html()}</div>`;
+  }
+
+  /* Animation: Linie fährt vom Nullpunkt nach rechts */
+  function draw(btn) {
+    const p = document.getElementById("fd-line"), e = document.getElementById("fd-end"); if (!p) return;
+    if (btn) { btn.classList.add("spin"); setTimeout(() => btn.classList.remove("spin"), 900); }
+    p.style.transition = "none"; p.style.strokeDashoffset = "1"; e.style.transition = "none"; e.setAttribute("opacity", "0"); p.getBoundingClientRect();
+    p.style.transition = "stroke-dashoffset 1.8s ease-out"; p.style.strokeDashoffset = "0";
+    setTimeout(() => { e.style.transition = "opacity .4s"; e.setAttribute("opacity", "1"); }, 1700);
+  }
+  function go(o) { off = o; cfg.rerender(); }
+
+  return { cfg, record, html, card, refreshButton, draw, go };
+})();
+
+/* Auszeichnungen für den English Trainer (1 Punkt je richtige Antwort) */
+FD.cfg.awards=[[10,"Anfänger","🌱"],[50,"Vokabel-Starter","🧭"],[100,"Wörter-Sammler","🎒"],[200,"Englisch-Flitzer","🚀"],[500,"Wörter-Meister","🏆"],[1000,"Sprachexperte","🎓"]];
+</script>
 <script>
 const SEED="hello=hallo;friend=Freund/Freundin;school=Schule;teacher=Lehrer/Lehrerin;family=Familie;mother=Mutter;father=Vater;brother=Bruder;sister=Schwester;dog=Hund;cat=Katze;house=Haus;room=Zimmer;book=Buch;pen=Stift;bag=Tasche;apple=Apfel;breakfast=Frühstück;play=spielen;like=mögen;name=Name;old=alt;happy=glücklich;big=groß;small=klein;red=rot;blue=blau;green=grün;Monday=Montag;birthday=Geburtstag";
 const SEED2="pencil=Bleistift=Schule;ruler=Lineal=Schule;rubber=Radiergummi=Schule;desk=Schreibtisch/Pult=Schule;chair=Stuhl=Schule;board=Tafel=Schule;classroom=Klassenzimmer=Schule;homework=Hausaufgaben=Schule;lesson=Unterrichtsstunde/Stunde=Schule;subject=Fach=Schule;English=Englisch=Schule;maths=Mathe=Schule;art=Kunst=Schule;music=Musik=Schule;bread=Brot=Essen;milk=Milch=Essen;cheese=Käse=Essen;egg=Ei=Essen;water=Wasser=Essen;juice=Saft=Essen;banana=Banane=Essen;orange=Orange=Essen;pizza=Pizza=Essen;chocolate=Schokolade=Essen;sandwich=Sandwich/belegtes Brot=Essen;cake=Kuchen=Essen;lunch=Mittagessen=Essen;dinner=Abendessen=Essen;hungry=hungrig=Essen;thirsty=durstig=Essen;horse=Pferd=Tiere;rabbit=Hase/Kaninchen=Tiere;mouse=Maus=Tiere;bird=Vogel=Tiere;fish=Fisch=Tiere;hamster=Hamster=Tiere;pet=Haustier=Tiere;animal=Tier=Tiere;grandma=Oma=Familie;grandpa=Opa=Familie;parents=Eltern=Familie;uncle=Onkel=Familie;aunt=Tante=Familie;cousin=Cousin/Cousine=Familie;baby=Baby=Familie;boy=Junge=Familie;girl=Mädchen=Familie;garden=Garten=Zuhause;kitchen=Küche=Zuhause;bedroom=Schlafzimmer=Zuhause;bathroom=Badezimmer=Zuhause;door=Tür=Zuhause;window=Fenster=Zuhause;bike=Fahrrad=Zuhause;ball=Ball=Zuhause;computer=Computer=Zuhause;phone=Handy/Telefon=Zuhause;morning=Morgen=Tag;afternoon=Nachmittag=Tag;evening=Abend=Tag;night=Nacht=Tag;today=heute=Tag;tomorrow=morgen=Tag;go=gehen=Verben;come=kommen=Verben;eat=essen=Verben;drink=trinken=Verben;read=lesen=Verben;write=schreiben=Verben;listen=zuhören=Verben;speak=sprechen=Verben;swim=schwimmen=Verben;help=helfen=Verben;live=wohnen/leben=Verben;watch=anschauen/ansehen=Verben;ask=fragen=Verben;answer=antworten=Verben;sing=singen=Verben;dance=tanzen=Verben;run=rennen/laufen=Verben;yellow=gelb=Adjektive;black=schwarz=Adjektive;white=weiß=Adjektive;nice=nett/schön=Adjektive;funny=lustig=Adjektive;tired=müde=Adjektive;new=neu=Adjektive;good=gut=Adjektive;bad=schlecht=Adjektive;fast=schnell=Adjektive;cold=kalt=Adjektive;hot=heiß=Adjektive";
@@ -978,7 +1077,7 @@ if(S.v<6){SEED6.split(";").forEach((p,i)=>{const[e,d]=p.split("=");const x=S.wor
 if(S.v<7){SEED7.split(";").forEach((p,i)=>{const[e,d,u]=p.split("=");const x=S.words.find(w=>w.en.toLowerCase()==e.toLowerCase());if(!x)S.words.push({id:6000+i,en:e,de:d,unit:u||"Unit 4",box:0,ok:0,bad:0});else if(!/^Unit \d$/.test(x.unit)){x.unit=u||"Unit 4";x.de=d}});[["clean","putzen/säubern/reinigen"],["break","zerbrechen/kaputt machen"],["order","der Befehl"],["if","ob"],["tear","reißen"]].forEach(([e,d])=>{const x=S.words.find(w=>w.en==e);if(x&&!x.de.includes(d))x.de+="/"+d});S.v=7;save()}
 if(S.v<8){SEED8.split(";").forEach((p,i)=>{const[e,d,u]=p.split("=");if(!S.words.some(w=>w.en.toLowerCase()==e.toLowerCase()))S.words.push({id:7000+i,en:e,de:d,unit:u,box:0,ok:0,bad:0})});S.v=8;save()}
 function save(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}}
-function rec(k,good){S.st[k]=S.st[k]||[0,0];S.st[k][good?0:1]++;if(good)S.pts+=1;save()}
+function rec(k,good){S.st[k]=S.st[k]||[0,0];S.st[k][good?0:1]++;if(good){S.pts+=1;FD.record(1)}save()}
 const norm=t=>String(t).toLowerCase().replace(/’/g,"'").replace(/[.!?,]/g,"").replace(/\s+/g," ").trim();
 const units=()=>[...new Set(S.words.map(w=>w.unit))];
 const U=["Unit 1","Unit 2","Unit 3","Unit 4"];
@@ -1122,7 +1221,7 @@ function home(){
   const h=new Date().getHours(),g=h<11?"Guten Morgen":h<18?"Hallo":"Guten Abend";
   const hard=S.words.filter(w=>w.bad>w.ok).length;
   return `<div style="display:flex;align-items:center;gap:12px"><span class="logo">${LOGO}</span><h1 style="margin:0">${g} Mia! 👋</h1></div><p class="mu">Access 1 · Klasse 5 · <b>${getPts()}</b> ⭐ · ${WP().length} Wörter${hard?` · ${hard} schwierige`:""}</p>
-  ${unitBox()}<div class="grid"><a class="tile" href="#vokabeln"><span>📚</span>Vokabeln</a><a class="tile" href="#grammatik"><span>✏️</span>Grammatik</a><a class="tile" href="#uebungen"><span>📝</span>Übungen</a><a class="tile" href="#uhrzeit"><span>🕒</span>Uhrzeit</a><a class="tile" href="#hoeren"><span>🎧</span>Hören</a><a class="tile" href="#fehler"><span>🔁</span>Meine Fehler</a><a class="tile" href="#test"><span>🏆</span>Test</a><a class="tile" href="#fortschritt"><span>📈</span>Fortschritt</a></div><p id="tt" class="mu" style="text-align:center;margin-top:24px">${ttxt()}</p><p class="mu" style="text-align:center;font-size:13px;margin-top:12px">Version 0.2611.1<br>Copyright by Patrick Uhle</p>`;
+  ${unitBox()}<div class="grid"><a class="tile" href="#vokabeln"><span>📚</span>Vokabeln</a><a class="tile" href="#grammatik"><span>✏️</span>Grammatik</a><a class="tile" href="#uebungen"><span>📝</span>Übungen</a><a class="tile" href="#uhrzeit"><span>🕒</span>Uhrzeit</a><a class="tile" href="#hoeren"><span>🎧</span>Hören</a><a class="tile" href="#fehler"><span>🔁</span>Meine Fehler</a><a class="tile" href="#test"><span>🏆</span>Test</a><a class="tile" href="#fortschritt"><span>📈</span>Fortschritt</a></div><p id="tt" class="mu" style="text-align:center;margin-top:24px">${ttxt()}</p><p class="mu" style="text-align:center;font-size:13px;margin-top:12px">Version 0.2611.3<br>Copyright by Patrick Uhle</p>`;
 }
 
 /* Vokabeltrainer */
@@ -1249,7 +1348,7 @@ function uhrzeit(){
 function fortschritt(){
   const rows=Object.entries(S.st).sort();
   const hard=S.words.filter(w=>w.bad>w.ok).sort((a,b)=>(b.bad-b.ok)-(a.bad-a.ok)).slice(0,10);
-  let h=`<h1>Fortschritt</h1>${subNav("fortschritt")}<div class="card"><div class="big">⭐ ${getPts()} Punkte verfügbar</div><p class="mu">Insgesamt gesammelt: ${S.pts} · Eingelöst: ${S.sp||0}</p><a class="btn p" href="#einloesen">🎮 Punkte einlösen</a></div><h2>Pro Unit / Thema</h2>`;
+  let h=`<h1>Fortschritt</h1>${subNav("fortschritt")}<div class="card"><div class="big">⭐ ${getPts()} Punkte verfügbar</div><p class="mu">Eingelöst: ${S.sp||0}</p><a class="btn p" href="#einloesen">🎮 Punkte einlösen</a></div>${FD.card()}<h2>Pro Unit / Thema</h2>`;
   if(!rows.length)h+=`<p class="mu">Noch nichts geübt – los geht’s!</p>`;
   rows.forEach(([k,[o,b]])=>{const p=Math.round(o/(o+b)*100);h+=`<div class="card"><div class="row" style="border:0"><b>${esc(k.slice(2))}</b><span>${o} richtig · ${b} falsch</span></div><div class="bar"><i style="width:${p}%"></i></div></div>`});
   h+=`<h2>Schwierige Wörter</h2>`;
